@@ -40,7 +40,7 @@ class Target {
     this.ws.send(JSON.stringify({ id, method, params }));
     return new Promise((res, rej) => {
       this.pending.set(id, { res, rej });
-      setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); rej(new Error(`${method} timeout`)); } }, 30000);
+      setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); rej(new Error(`${method} timeout`)); } }, 15000);
     });
   }
   async evaluate(contextId, fn, arg) {

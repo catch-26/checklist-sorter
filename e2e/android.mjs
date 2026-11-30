@@ -51,7 +51,8 @@ function viewerCheckbox(label) {
   return { cx: Math.max(5, textNode.box.x1 - 35), cy: textNode.box.cy, guess: true };
 }
 async function uiTick(label) {
-  const r = await waitFor(async () => viewerCheckbox(label), { timeout: 8000, interval: 500 });
+  const r = await waitFor(async () => viewerCheckbox(label), { timeout: 20000, interval: 700 });
+  if (!r.ok) saveUi(`no-checkbox-${label.replace(/ /g, '')}`);
   if (!r.ok) throw new Error(`checkbox for ${label} not found in UI tree`);
   tap(r.value.cx, r.value.cy);
   return r.value.guess ? 'tap-guess' : 'tap-checkbox';
@@ -92,14 +93,25 @@ async function findFrame(pred, timeout = 60000) {
   return cdp.find(pred, timeout);
 }
 
-const pluginFrame = await findFrame(() => typeof joplin !== 'undefined' && !!joplin.data);
+let pluginFrame = await findFrame(() => typeof joplin !== 'undefined' && !!joplin.data);
 if (!pluginFrame) {
   log('setup', 'plugin context not found');
   saveUi('no-plugin-frame');
   process.exit(3);
 }
 log('setup', `plugin context found in ${pluginFrame.target.info.url.slice(0, 80)}`);
-const J = (fn, arg) => pluginFrame.eval(fn, arg);
+const J = async (fn, arg) => {
+  try {
+    return await pluginFrame.eval(fn, arg);
+  } catch (e) {
+    if (!/timeout|closed|context/i.test(e.message)) throw e;
+    log('cdp', `plugin eval failed (${e.message}); re-attaching`);
+    const f = await findFrame(() => typeof joplin !== 'undefined' && !!joplin.data, 30000);
+    if (!f) throw e;
+    pluginFrame = f;
+    return pluginFrame.eval(fn, arg);
+  }
+};
 
 await J(async () => {
   await joplin.settings.setValue('titleFilter', 'e2e');
