@@ -322,22 +322,38 @@ await scenario('D7-rapid-ticks', async () => {
   record({ scenario: 'D7-rapid-ticks', ...r, note: `checked=${(body.match(/\[x\]/g) || []).length}/3` });
 });
 
+let d8id = null;
 await scenario('D8-edit-then-leave-note', async () => {
   const id = await newNote('D8');
+  d8id = id;
   await viewerTick('item 06');
   await sleep(3000);
   await editorType('item 01', ' tea');
   await sleep(1200);
+  const before = await getBody(id);
   await viewerTick('item 03');
   log('D8', 'typed then ticked item 03');
   await sleep(500);
   const other = await J(async (folder) => (await joplin.data.post(['notes'], null, { title: 'other', body: 'x', parent_id: folder })).id, folder);
-  const before = await getBody(id);
   const t = Date.now();
   await J(async (id) => joplin.commands.execute('openNote', id), other);
   log('D8', 'opened another note');
   const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'D8-edit-tick-leave', ...r, note: 'expect sort on leave' });
+});
+
+await scenario('D9-return-and-tick', async () => {
+  const id = d8id;
+  await J(async (id) => joplin.commands.execute('openNote', id), id);
+  await sleep(2500);
+  await ensureBothPanes();
+  log('D9', `back on D8 note: ${summary(await getBody(id))}`);
+  const before = await getBody(id);
+  const t = Date.now();
+  await viewerTick('item 08');
+  log('D9', 'ticked item 08 after returning');
+  const r = await measure(() => getBody(id), before, t, 30000);
+  record({ scenario: 'D9-return-tick', ...r, note: 'first tick after a sort that ran while the note was not selected' });
 });
 
 writeSummary('Desktop');
