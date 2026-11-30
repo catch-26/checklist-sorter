@@ -99,6 +99,12 @@
       })
       .join("\n");
   }
+  function F(e) {
+    return f(e).split("\n").map((e) => e.replace(/\s+$/, "")).filter((e) => "" !== e).join("\n");
+  }
+  function K(e) {
+    return e.split("\n").filter((e) => t.test(e)).map((e) => (i(e) ? "1" : "0")).join("");
+  }
   async function m(t) {
     if (0 === d.length && 0 === u.length) return !1;
     const e = (t.title || "").toLowerCase();
@@ -235,9 +241,7 @@
             CSLOG("editor-command-error", { op, id: sid(i), err: String(x && x.message) });
           }
         const t2 = Date.now();
-        (t.set(i, s),
-          o.add(i),
-          await joplin.data.put(["notes", i], null, { body: s }));
+        await joplin.data.put(["notes", i], null, { body: s });
         CSLOG("data-put", { op, id: sid(i), ms: Date.now() - t2 });
       }
       let opSeq = 0;
@@ -275,7 +279,6 @@
         const a = n.id;
         const t0 = Date.now();
         CSLOG("note-change", { id: sid(a), event: n.event });
-        if (o.delete(a)) return void (t.delete(a), CSLOG("own-write-swallowed", { id: sid(a) }));
         let u;
         try {
           u = await joplin.data.get(["notes", a], {
@@ -294,10 +297,10 @@
         if (
           void 0 !== p &&
           (function (t, e) {
-            return t !== e && f(t) === f(e);
+            return t !== e && (f(t) === f(e) || (F(t) === F(e) && K(t) !== K(e)));
           })(p, h)
         ) {
-          CSLOG("classify", { id: sid(a), kind: "checkbox", pendingEdit: s.has(a), timer: i.has(a) });
+          CSLOG("classify", { id: sid(a), kind: "checkbox", reformatted: f(p) !== f(h), pendingEdit: s.has(a), timer: i.has(a) });
           if (s.has(a)) return void CSLOG("tick-ignored-pending-edit", { id: sid(a) });
           !(function (t) {
             (d(t),
@@ -312,7 +315,7 @@
                   ));
           })(a);
         } else {
-          CSLOG("classify", { id: sid(a), kind: void 0 === p ? "no-snapshot" : "text", pendingEdit: s.has(a), timer: i.has(a), lineDelta: h.split("\n").length - (p || "").split("\n").length });
+          CSLOG("classify", { id: sid(a), kind: void 0 === p ? "no-snapshot" : "text", normEqual: void 0 !== p && F(p) === F(h), boxesChanged: void 0 !== p && K(p) !== K(h), pendingEdit: s.has(a), timer: i.has(a), lineDelta: h.split("\n").length - (p || "").split("\n").length });
           !(function (t) {
             (s.add(t),
               d(t),

@@ -325,6 +325,30 @@ await scenario('A8-rapid-ticks', async () => {
   record({ scenario: 'A8-rapid-ticks', ...r, note: `checked=${(b.match(/\[x\]/g) || []).length}/3` });
 });
 
+await scenario('A9-edit-leave-return-tick', async () => {
+  const id = await newNote('A9');
+  await setEditing(true);
+  await cmType('item 01', ' tea');
+  await sleep(800);
+  await cmTick('item 03');
+  log('A9', 'typed then ticked item 03; leaving via back button');
+  await sleep(500);
+  sh('input keyevent KEYCODE_BACK');
+  await sleep(800);
+  sh('input keyevent KEYCODE_BACK');
+  await sleep(4000);
+  log('A9', `after leaving: ${summary(await getBody(id))}`);
+  await exec('openNote', id);
+  await sleep(3000);
+  await setEditing(true);
+  const before = await getBody(id);
+  let t = Date.now();
+  await cmTick('item 05');
+  log('A9', 'ticked item 05 after returning');
+  const r = await measure(() => getBody(id), before, t, 30000);
+  record({ scenario: 'A9-leave-return-tick', ...r });
+});
+
 writeSummary('Android');
 saveUi('end');
 lc.kill();
