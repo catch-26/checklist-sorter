@@ -30,7 +30,8 @@ function saveUi(tag) {
   fs.writeFileSync(path.join(OUT, `ui-${String(++dumpN).padStart(2, '0')}-${tag}.xml`), xml);
   try { fs.writeFileSync(path.join(OUT, `screen-${String(dumpN).padStart(2, '0')}-${tag}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'])); } catch {}
 }
-function tap(x, y) { sh(`input tap ${x} ${y}`); }
+let lastTapAt = 0;
+function tap(x, y) { lastTapAt = Date.now(); sh(`input tap ${x} ${y}`); }
 function findNode(re, opts = {}) {
   const { list } = nodes();
   return list.find((n) => (re.test(n.text || '') || re.test(n['content-desc'] || '')) && (!opts.cls || opts.cls.test(n.class || '')));
@@ -57,6 +58,18 @@ async function uiTick(label) {
 }
 
 const pid = sh(`pidof ${PKG}`).trim();
+import { spawn } from 'node:child_process';
+const lc = spawn('adb', ['logcat', '-T', '1', '-s', 'ReactNativeJS:I']);
+let lcBuf = '';
+lc.stdout.on('data', (d) => {
+  lcBuf += d.toString();
+  const lines = lcBuf.split('\n');
+  lcBuf = lines.pop();
+  for (const l of lines) {
+    if (l.includes('[CS')) pluginLine('android-plugin', l.replace(/\\"/g, '"').replace(/'/g, ''));
+    else if (/checklist|sorter|Error/i.test(l)) log('rn', l.slice(0, 300));
+  }
+});
 log('setup', `joplin pid ${pid}`);
 const unix = sh('cat /proc/net/unix');
 const sockets = [...new Set([...unix.matchAll(/@(webview_devtools_remote_\d+|chrome_devtools_remote\S*)/g)].map((m) => m[1]))];
@@ -115,16 +128,23 @@ async function newNote(name) {
 async function editorFrame(timeout = 15000) {
   return findFrame(() => typeof window.cm !== 'undefined' && !!window.cm && !!window.cm.editor, timeout);
 }
-async function setEditing(on) {
-  const ed = await editorFrame(1500);
-  if (!!ed === on) return;
-  await exec('toggleVisiblePanes');
-  await sleep(2500);
+async function panes() {
+  return J(async () => joplin.settings.globalValue('noteVisiblePanes')).catch((e) => `err ${e.message}`);
 }
+async function setEditing(on) {
+  const p = await panes();
+  const editing = Array.isArray(p) ? p.includes('editor') : !!(await editorFrame(1500));
+  if (editing !== on) {
+    await exec('toggleVisiblePanes');
+    await sleep(2500);
+  }
+  log('mode', `wanted ${on ? 'edit' : 'view'}; panes before ${JSON.stringify(p)} after ${JSON.stringify(await panes())}`);
+}
+
 async function cmTick(label) {
   const ed = await editorFrame();
   if (!ed) throw new Error('markdown editor frame not found');
-  await ed.evaluate((label) => {
+  await ed.eval((label) => {
     const v = window.cm.editor;
     const doc = v.state.doc.toString();
     const lineStart = doc.lastIndexOf('\n', doc.indexOf(label)) + 1;
@@ -137,7 +157,7 @@ async function cmTick(label) {
 async function cmType(label, text) {
   const ed = await editorFrame();
   if (!ed) throw new Error('markdown editor frame not found');
-  await ed.evaluate((label) => {
+  await ed.eval((label) => {
     const v = window.cm.editor;
     const doc = v.state.doc.toString();
     const end = doc.indexOf('\n', doc.indexOf(label));
@@ -177,8 +197,9 @@ await scenario('A1-viewer-tick', async () => {
   await setEditing(false);
   saveUi('A1-open');
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   const how = await uiTick('item 03');
+  t = lastTapAt;
   log('A1', `tapped item 03 in viewer (${how})`);
   const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'A1-viewer-tick', ...r, note: how });
@@ -188,7 +209,7 @@ await scenario('A2-md-editor-tick', async () => {
   const id = await newNote('A2');
   await setEditing(true);
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   await cmTick('item 04');
   log('A2', 'ticked item 04 in markdown editor');
   const r = await measure(() => getBody(id), before, t, 30000);
@@ -205,8 +226,9 @@ await scenario('A3-md-edit-then-view-tick', async () => {
   log('A3', 'switched to viewer');
   await sleep(1000);
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   const how = await uiTick('item 05');
+  t = lastTapAt;
   log('A3', `tapped item 05 in viewer (${how})`);
   const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A3-md-edit-view-tick', ...r, note: how });
@@ -222,8 +244,9 @@ await scenario('A4-md-edit-then-switch-rich-tick', async () => {
   log('A4', 'switched editor to rich text');
   saveUi('A4-rich');
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   const how = await uiTick('item 06');
+  t = lastTapAt;
   log('A4', `tapped item 06 in rich text (${how})`);
   const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A4-md-edit-rich-tick', ...r, note: how });
@@ -234,8 +257,9 @@ await scenario('A5-rich-tick', async () => {
   await setEditing(true);
   saveUi('A5-open');
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   const how = await uiTick('item 07');
+  t = lastTapAt;
   log('A5', `tapped item 07 in rich text (${how})`);
   const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A5-rich-tick', ...r, note: how });
@@ -247,7 +271,7 @@ await scenario('A6-rich-to-md-switch-tick', async () => {
   await switchEditorType('md');
   log('A6', 'switched editor back to markdown');
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   await cmTick('item 03');
   log('A6', 'ticked item 03 in markdown editor right after switch');
   const r = await measure(() => getBody(id), before, t, 40000);
@@ -265,7 +289,7 @@ await scenario('A7-edit-then-background', async () => {
   log('A7', 'typed then ticked item 02; sending app to background');
   sh('input keyevent KEYCODE_HOME');
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   await sleep(25000);
   const bodyBg = await getBody(id).catch(() => null);
   log('A7', `after 25s in background: ${bodyBg ? summary(bodyBg) : 'plugin frame unreachable'}`);
@@ -279,7 +303,7 @@ await scenario('A8-rapid-ticks', async () => {
   const id = await newNote('A8');
   await setEditing(true);
   const before = await getBody(id);
-  const t = Date.now();
+  let t = Date.now();
   await cmTick('item 02');
   await sleep(150);
   await cmTick('item 06');
@@ -293,4 +317,5 @@ await scenario('A8-rapid-ticks', async () => {
 
 writeSummary('Android');
 saveUi('end');
+lc.kill();
 process.exit(0);

@@ -103,9 +103,18 @@ async function richFrame() {
   return null;
 }
 
-async function viewerTick(label) {
-  const f = viewerFrame();
-  if (!f) throw new Error('viewer frame not found');
+async function viewerTick(label, depth = 0) {
+  let f = null;
+  for (const fr of mainPage.frames()) {
+    try { if (await fr.evaluate((label) => [...document.querySelectorAll('li')].some((l) => l.textContent.includes(label) && l.querySelector('input[type=checkbox]')), label)) { f = fr; break; } } catch {}
+  }
+  if (!f && depth < 2) {
+    log('diag', `no frame shows a checkbox for ${label}; frames: ${mainPage.frames().map((x) => x.url().split('/').slice(-2).join('/').slice(0, 60)).join(' | ')}; toggling visible panes`);
+    await J(async () => joplin.commands.execute('toggleVisiblePanes'));
+    await sleep(2000);
+    return viewerTick(label, depth + 1);
+  }
+  if (!f) throw new Error('no viewer frame with checkboxes');
   const li = f.locator('li', { hasText: label }).first();
   const cb = li.locator('input[type=checkbox]').first();
   const box = (await cb.count()) ? await cb.boundingBox() : null;
