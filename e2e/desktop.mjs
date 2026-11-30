@@ -116,7 +116,7 @@ async function ensureBothPanes() {
     const rich = !!(await richFrame());
     const vw = await viewerHasCheckboxes();
     log('layout', `editor=${ed} rich=${rich} viewer=${vw}`);
-    if ((ed || rich) && vw) return;
+    if (rich || (ed && vw)) return;
     await J(async () => joplin.commands.execute('toggleVisiblePanes'));
     await sleep(1500);
   }
