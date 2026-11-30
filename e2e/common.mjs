@@ -84,3 +84,16 @@ export function writeSummary(title) {
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, s);
   console.log(s);
 }
+
+export async function measure(getBody, before, since, timeout = 30000) {
+  let savedMs = null;
+  const r = await waitFor(async () => {
+    const b = await getBody();
+    const cnt = (x) => checkboxState(x).filter((i) => i.checked).length;
+    if (b === before || cnt(b) === cnt(before)) return false;
+    if (savedMs === null) savedMs = Date.now() - since;
+    return isSorted(b);
+  }, { timeout, interval: 100 });
+  const body = await getBody();
+  return { ok: r.ok, savedMs, ms: r.ok ? Date.now() - since : null, final: summary(body) };
+}

@@ -1,8 +1,8 @@
-import { chromium } from 'playwright';
+import { Cdp } from './cdp.mjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { OUT, log, sleep, fixtureBody, summary, isSorted, record, pluginLine, waitFor, writeSummary } from './common.mjs';
+import { OUT, log, sleep, fixtureBody, summary, isSorted, measure, record, pluginLine, waitFor, writeSummary } from './common.mjs';
 
 const PKG = 'net.cozic.joplin';
 const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).toString();
@@ -74,41 +74,19 @@ try {
   log('setup', `targets: ${JSON.stringify(JSON.parse(list).map((t) => ({ type: t.type, url: (t.url || '').slice(0, 80), title: (t.title || '').slice(0, 40) })))}`);
 } catch (e) { log('setup', `json/list failed ${e.message}`); }
 
-const browser = await chromium.connectOverCDP('http://127.0.0.1:9333');
-const ctx = browser.contexts()[0];
-const watched = new WeakSet();
-function watch(page) {
-  if (watched.has(page)) return;
-  watched.add(page);
-  page.on('console', (m) => {
-    const t = m.text();
-    if (!pluginLine('webview', t) && /checklist|sorter/i.test(t)) log('webview-console', `${m.type()}: ${t.slice(0, 300)}`);
-  });
-}
-ctx.pages().forEach(watch);
-ctx.on('page', watch);
-
+const cdp = new Cdp('http://127.0.0.1:9333');
 async function findFrame(pred, timeout = 60000) {
-  const r = await waitFor(async () => {
-    for (const p of ctx.pages()) {
-      watch(p);
-      for (const f of p.frames()) {
-        try { if (await f.evaluate(pred)) return f; } catch {}
-      }
-    }
-    return null;
-  }, { timeout, interval: 1000 });
-  return r.ok ? r.value : null;
+  return cdp.find(pred, timeout);
 }
 
 const pluginFrame = await findFrame(() => typeof joplin !== 'undefined' && !!joplin.data);
 if (!pluginFrame) {
-  log('setup', `plugin frame not found; pages: ${ctx.pages().map((p) => p.url().slice(0, 80)).join(' | ')}`);
+  log('setup', 'plugin context not found');
   saveUi('no-plugin-frame');
   process.exit(3);
 }
-log('setup', `plugin frame ${pluginFrame.url().slice(0, 80)}`);
-const J = (fn, arg) => pluginFrame.evaluate(fn, arg);
+log('setup', `plugin context found in ${pluginFrame.target.info.url.slice(0, 80)}`);
+const J = (fn, arg) => pluginFrame.eval(fn, arg);
 
 await J(async () => {
   await joplin.settings.setValue('titleFilter', 'e2e');
@@ -154,7 +132,7 @@ async function cmTick(label) {
     v.focus();
     v.dispatch({ selection: { anchor: pos, head: pos + 1 } });
   }, label);
-  await ed.page().keyboard.insertText('x');
+  await ed.insertText('x');
 }
 async function cmType(label, text) {
   const ed = await editorFrame();
@@ -167,7 +145,7 @@ async function cmType(label, text) {
     v.dispatch({ selection: { anchor: end < 0 ? doc.length : end } });
   }, label);
   for (const ch of text) {
-    await ed.page().keyboard.insertText(ch);
+    await ed.insertText(ch);
     await sleep(80);
   }
 }
@@ -192,31 +170,28 @@ async function scenario(name, fn) {
   await sleep(1500);
 }
 
-async function waitSorted(id, since, timeout = 30000) {
-  const r = await waitFor(async () => isSorted(await getBody(id)), { timeout, interval: 150 });
-  return { ok: r.ok, ms: r.ok ? Date.now() - since : null, final: summary(await getBody(id)) };
-}
-
 saveUi('start');
 
 await scenario('A1-viewer-tick', async () => {
   const id = await newNote('A1');
   await setEditing(false);
   saveUi('A1-open');
+  const before = await getBody(id);
   const t = Date.now();
   const how = await uiTick('item 03');
   log('A1', `tapped item 03 in viewer (${how})`);
-  const r = await waitSorted(id, t);
+  const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'A1-viewer-tick', ...r, note: how });
 });
 
 await scenario('A2-md-editor-tick', async () => {
   const id = await newNote('A2');
   await setEditing(true);
+  const before = await getBody(id);
   const t = Date.now();
   await cmTick('item 04');
   log('A2', 'ticked item 04 in markdown editor');
-  const r = await waitSorted(id, t);
+  const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'A2-md-editor-tick', ...r });
 });
 
@@ -229,10 +204,11 @@ await scenario('A3-md-edit-then-view-tick', async () => {
   await setEditing(false);
   log('A3', 'switched to viewer');
   await sleep(1000);
+  const before = await getBody(id);
   const t = Date.now();
   const how = await uiTick('item 05');
   log('A3', `tapped item 05 in viewer (${how})`);
-  const r = await waitSorted(id, t, 40000);
+  const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A3-md-edit-view-tick', ...r, note: how });
 });
 
@@ -245,10 +221,11 @@ await scenario('A4-md-edit-then-switch-rich-tick', async () => {
   await switchEditorType('rich');
   log('A4', 'switched editor to rich text');
   saveUi('A4-rich');
+  const before = await getBody(id);
   const t = Date.now();
   const how = await uiTick('item 06');
   log('A4', `tapped item 06 in rich text (${how})`);
-  const r = await waitSorted(id, t, 40000);
+  const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A4-md-edit-rich-tick', ...r, note: how });
 });
 
@@ -256,10 +233,11 @@ await scenario('A5-rich-tick', async () => {
   const id = await newNote('A5');
   await setEditing(true);
   saveUi('A5-open');
+  const before = await getBody(id);
   const t = Date.now();
   const how = await uiTick('item 07');
   log('A5', `tapped item 07 in rich text (${how})`);
-  const r = await waitSorted(id, t, 40000);
+  const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A5-rich-tick', ...r, note: how });
 });
 
@@ -268,10 +246,11 @@ await scenario('A6-rich-to-md-switch-tick', async () => {
   await setEditing(true);
   await switchEditorType('md');
   log('A6', 'switched editor back to markdown');
+  const before = await getBody(id);
   const t = Date.now();
   await cmTick('item 03');
   log('A6', 'ticked item 03 in markdown editor right after switch');
-  const r = await waitSorted(id, t, 40000);
+  const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A6-switch-md-tick', ...r });
 });
 
@@ -279,25 +258,27 @@ await scenario('A7-edit-then-background', async () => {
   const id = await newNote('A7');
   await setEditing(true);
   await cmTick('item 05');
-  await waitSorted(id, Date.now(), 8000);
+  await sleep(3000);
   await cmType('item 01', ' tea');
   await sleep(500);
   await cmTick('item 02');
   log('A7', 'typed then ticked item 02; sending app to background');
   sh('input keyevent KEYCODE_HOME');
+  const before = await getBody(id);
   const t = Date.now();
   await sleep(25000);
   const bodyBg = await getBody(id).catch(() => null);
   log('A7', `after 25s in background: ${bodyBg ? summary(bodyBg) : 'plugin frame unreachable'}`);
   sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
   log('A7', 'brought app back to foreground');
-  const r = await waitSorted(id, t, 40000);
+  const r = await measure(() => getBody(id), before, t, 40000);
   record({ scenario: 'A7-edit-background', ...r, note: `in background 25s: ${bodyBg ? (isSorted(bodyBg) ? 'sorted' : 'unsorted') : 'n/a'}` });
 });
 
 await scenario('A8-rapid-ticks', async () => {
   const id = await newNote('A8');
   await setEditing(true);
+  const before = await getBody(id);
   const t = Date.now();
   await cmTick('item 02');
   await sleep(150);
@@ -305,12 +286,11 @@ await scenario('A8-rapid-ticks', async () => {
   await sleep(150);
   await cmTick('item 08');
   log('A8', 'three editor ticks 150ms apart');
-  const r = await waitSorted(id, t, 30000);
+  const r = await measure(() => getBody(id), before, t, 30000);
   const b = await getBody(id);
   record({ scenario: 'A8-rapid-ticks', ...r, note: `checked=${(b.match(/\[x\]/g) || []).length}/3` });
 });
 
 writeSummary('Android');
 saveUi('end');
-await browser.close().catch(() => {});
 process.exit(0);

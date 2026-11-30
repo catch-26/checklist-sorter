@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { OUT, log, sleep, fixtureBody, summary, isSorted, record, pluginLine, waitFor, writeSummary } from './common.mjs';
+import { OUT, log, sleep, fixtureBody, summary, isSorted, measure, record, pluginLine, waitFor, writeSummary } from './common.mjs';
 
 const PLUGIN_ID = 'io.github.catch-26.checklist-sorter';
 const exe = process.env.JOPLIN_BIN;
@@ -87,15 +87,6 @@ async function newNote(name) {
   return id;
 }
 
-async function waitSorted(name, id, since, timeout = 30000) {
-  const r = await waitFor(async () => {
-    const b = await getBody(id);
-    return isSorted(b) && b;
-  }, { timeout, interval: 100 });
-  const body = await getBody(id);
-  return { ok: r.ok, ms: r.ok ? Date.now() - since : null, final: summary(body) };
-}
-
 async function waitChange(id, before, timeout = 8000) {
   return waitFor(async () => (await getBody(id)) !== before, { timeout, interval: 50 });
 }
@@ -117,7 +108,16 @@ async function viewerTick(label) {
   if (!f) throw new Error('viewer frame not found');
   const li = f.locator('li', { hasText: label }).first();
   const cb = li.locator('input[type=checkbox]').first();
-  await cb.click();
+  const box = (await cb.count()) ? await cb.boundingBox() : null;
+  if (!box) {
+    const html = await f.evaluate((label) => {
+      const li = [...document.querySelectorAll('li')].find((l) => l.textContent.includes(label));
+      return li ? li.outerHTML.slice(0, 400) : document.body.innerHTML.slice(0, 600);
+    }, label).catch((e) => e.message);
+    log('diag', `viewer checkbox has no box; html: ${html}`);
+    throw new Error('viewer checkbox not visible');
+  }
+  await mainPage.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
 async function editorLine(label) {
@@ -148,11 +148,25 @@ async function editorType(label, text) {
   await mainPage.keyboard.type(text, { delay: 60 });
 }
 
-async function richTick(label) {
+async function richTick(label, id) {
   const f = await richFrame();
   if (!f) throw new Error('rich text frame not found');
   const li = f.locator('li', { hasText: label }).first();
-  await li.click({ position: { x: 2, y: 6 } });
+  const box = await li.boundingBox();
+  const info = await f.evaluate((label) => {
+    const li = [...document.querySelectorAll('li')].find((l) => l.textContent.includes(label));
+    if (!li) return 'no li';
+    const st = getComputedStyle(li, '::before');
+    return `${li.parentElement.className}|${li.className}|before left=${st.left} width=${st.width} content=${st.content}`;
+  }, label);
+  log('diag', `rich li box ${JSON.stringify(box)} ${info}`);
+  const before = await getBody(id);
+  for (const dx of [-12, -18, -6, 4]) {
+    await mainPage.mouse.click(box.x + dx, box.y + box.height / 2);
+    const r = await waitFor(async () => (await getBody(id)) !== before, { timeout: 2500, interval: 100 });
+    if (r.ok) return `dx=${dx}`;
+  }
+  return 'no-effect';
 }
 
 async function richType(label, text) {
@@ -181,19 +195,21 @@ async function scenario(name, fn) {
 
 await scenario('D1-viewer-tick', async () => {
   const id = await newNote('D1');
+  const before = await getBody(id);
   const t = Date.now();
   await viewerTick('item 03');
   log('D1', 'ticked item 03 in viewer');
-  const r = await waitSorted('D1', id, t);
+  const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'D1-viewer-tick', ...r });
 });
 
 await scenario('D2-editor-tick', async () => {
   const id = await newNote('D2');
+  const before = await getBody(id);
   const t = Date.now();
   const how = await editorTick('item 04');
   log('D2', `ticked item 04 in markdown editor via ${how}`);
-  const r = await waitSorted('D2', id, t);
+  const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'D2-editor-tick', ...r, note: how });
 });
 
@@ -203,17 +219,18 @@ await scenario('D3-edit-then-tick', async () => {
   await editorType('item 02', ' milk');
   log('D3', 'typed into item 02');
   await sleep(2000);
+  const before = await getBody(id);
   const t = Date.now();
   await viewerTick('item 05');
   log('D3', 'ticked item 05 in viewer 2s after typing');
-  const r = await waitSorted('D3', id, t, 30000);
+  const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'D3-edit-then-tick', ...r, note: `edit at -${t - t0}ms` });
 });
 
 await scenario('D4-edit-then-switch-to-rich', async () => {
   const id = await newNote('D4');
   await viewerTick('item 06');
-  await waitSorted('D4', id, Date.now(), 8000);
+  await sleep(3000);
   await editorType('item 01', ' bread');
   log('D4', 'typed into item 01');
   await sleep(1000);
@@ -222,11 +239,10 @@ await scenario('D4-edit-then-switch-to-rich', async () => {
   await sleep(1500);
   const before = await getBody(id);
   const t = Date.now();
-  await richTick('item 07');
+  const how = await richTick('item 07', id);
   log('D4', 'ticked item 07 in rich text');
-  await waitChange(id, before);
-  const r = await waitSorted('D4', id, t, 30000);
-  record({ scenario: 'D4-edit-switch-rich-tick', ...r });
+  const r = await measure(() => getBody(id), before, t, 30000);
+  record({ scenario: 'D4-edit-switch-rich-tick', ...r, note: how });
 });
 
 await scenario('D5-rich-tick', async () => {
@@ -235,11 +251,12 @@ await scenario('D5-rich-tick', async () => {
     await toggleEditors();
     await sleep(2000);
   }
+  const before = await getBody(id);
   const t = Date.now();
-  await richTick('item 08');
+  const how = await richTick('item 08', id);
   log('D5', 'ticked item 08 in rich text');
-  const r = await waitSorted('D5', id, t, 30000);
-  record({ scenario: 'D5-rich-tick', ...r });
+  const r = await measure(() => getBody(id), before, t, 30000);
+  record({ scenario: 'D5-rich-tick', ...r, note: how });
 });
 
 await scenario('D6-rich-edit-then-switch-back', async () => {
@@ -248,15 +265,16 @@ await scenario('D6-rich-edit-then-switch-back', async () => {
     await toggleEditors();
     await sleep(2000);
   }
-  await richTick('item 02');
+  const before = await getBody(id);
+  const t = Date.now();
+  await richTick('item 02', id);
   await sleep(300);
   await richType('item 05', ' eggs');
   log('D6', 'ticked item 02 and typed into item 05 in rich text');
   await sleep(800);
   await toggleEditors();
   log('D6', 'toggled back to markdown');
-  const t = Date.now();
-  const r = await waitSorted('D6', id, t, 30000);
+  const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'D6-rich-edit-switch-md', ...r });
 });
 
@@ -266,12 +284,13 @@ await scenario('D7-rapid-ticks', async () => {
     await toggleEditors();
     await sleep(2000);
   }
+  const before = await getBody(id);
   const t = Date.now();
   await viewerTick('item 02');
   await viewerTick('item 05');
   await viewerTick('item 09');
   log('D7', 'three viewer ticks back to back');
-  const r = await waitSorted('D7', id, t, 30000);
+  const r = await measure(() => getBody(id), before, t, 30000);
   const body = await getBody(id);
   record({ scenario: 'D7-rapid-ticks', ...r, note: `checked=${(body.match(/\[x\]/g) || []).length}/3` });
 });
@@ -279,17 +298,18 @@ await scenario('D7-rapid-ticks', async () => {
 await scenario('D8-edit-then-leave-note', async () => {
   const id = await newNote('D8');
   await viewerTick('item 06');
-  await waitSorted('D8', id, Date.now(), 8000);
+  await sleep(3000);
   await editorType('item 01', ' tea');
   await sleep(1200);
   await viewerTick('item 03');
   log('D8', 'typed then ticked item 03');
   await sleep(500);
   const other = await J(async (folder) => (await joplin.data.post(['notes'], null, { title: 'other', body: 'x', parent_id: folder })).id, folder);
+  const before = await getBody(id);
   const t = Date.now();
   await J(async (id) => joplin.commands.execute('openNote', id), other);
   log('D8', 'opened another note');
-  const r = await waitSorted('D8', id, t, 30000);
+  const r = await measure(() => getBody(id), before, t, 30000);
   record({ scenario: 'D8-edit-tick-leave', ...r, note: 'expect sort on leave' });
 });
 
