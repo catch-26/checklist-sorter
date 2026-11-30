@@ -53,6 +53,7 @@ function viewerCheckbox(label) {
 async function uiTick(label) {
   const r = await waitFor(async () => viewerCheckbox(label), { timeout: 20000, interval: 700 });
   if (!r.ok) saveUi(`no-checkbox-${label.replace(/ /g, '')}`);
+  if (!r.ok) { const { list } = nodes(); log('diag', `ui nodes=${list.length}: ${list.filter((n) => n.text || n['content-desc']).slice(0, 40).map((n) => `${(n.class || '').split('.').pop()}:${(n.text || n['content-desc']).slice(0, 30)}`).join(' | ')}`); }
   if (!r.ok) throw new Error(`checkbox for ${label} not found in UI tree`);
   tap(r.value.cx, r.value.cy);
   return r.value.guess ? 'tap-guess' : 'tap-checkbox';
@@ -193,7 +194,7 @@ async function cmType(label, text) {
 }
 async function switchEditorType(target) {
   const menu = findNode(/^(Actions|More options|Note actions|More)$/i) || findNode(/actions|more/i);
-  if (!menu) { saveUi('no-menu'); throw new Error('note menu button not found'); }
+  if (!menu) { const { list } = nodes(); log('diag', `menu missing; nodes: ${list.filter((n) => n.text || n['content-desc']).slice(0, 40).map((n) => `${(n.class || '').split('.').pop()}:${(n.text || n['content-desc']).slice(0, 30)}`).join(' | ')}`); saveUi('no-menu'); throw new Error('note menu button not found'); }
   tap(menu.box.cx, menu.box.cy);
   await sleep(1200);
   await tapText(target === 'rich' ? /Edit as Rich Text/i : /Edit as Markdown/i);
