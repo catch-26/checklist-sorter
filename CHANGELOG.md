@@ -1,3 +1,8 @@
+# v26.12.0 (2026-12-01)
+
+- A tick in a note you left and came back to is sorted again. Before, the first tick after returning could stay unsorted.
+- Ticks in the Rich Text editor are sorted right away instead of after the editing delay.
+
 # v26.11.3 (2026-11-01)
 
 - On desktop, sorting no longer reloads the open note or resets the scroll position.
