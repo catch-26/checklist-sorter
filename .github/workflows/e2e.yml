@@ -1,0 +1,103 @@
+name: Plugin e2e
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['e2e/**', '.github/workflows/e2e.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - name: Build instrumented plugin
+        run: bash e2e/package-instrumented.sh plugin.jpl
+      - name: Download Joplin desktop
+        run: |
+          gh release view -R laurent22/joplin --json tagName,assets --jq '.tagName, (.assets[].name)'
+          gh release download -R laurent22/joplin --pattern 'Joplin-*.AppImage' --dir dl
+          ls -la dl
+          app=$(ls dl/*.AppImage | grep -v -i arm | head -1)
+          chmod +x "$app"
+          "$app" --appimage-extract > /dev/null
+          ls squashfs-root | head -50
+      - name: Install runtime packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libnss3 libgbm1 libasound2t64 libgtk-3-0t64 > /dev/null
+          npm install --no-save --silent playwright
+      - name: Run desktop scenarios
+        run: |
+          mkdir -p profile/plugins
+          cp plugin.jpl profile/plugins/io.github.catch-26.checklist-sorter.jpl
+          bin=$(find squashfs-root -maxdepth 1 -type f -executable \( -name '@joplinapp-desktop' -o -name 'joplin' -o -name 'Joplin' \) | head -1)
+          echo "binary: $bin"
+          JOPLIN_BIN="$PWD/$bin" JOPLIN_PROFILE="$PWD/profile" OUT_DIR="$PWD/out-desktop" xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/desktop.mjs
+      - name: Show Joplin log excerpt
+        if: always()
+        run: grep -i -E 'plugin|checklist|error' out-desktop/joplin-log.txt | tail -200 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-desktop
+          path: out-desktop
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - name: Build instrumented plugin
+        run: bash e2e/package-instrumented.sh plugin.jpl
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Download Joplin Android
+        run: |
+          gh release view -R laurent22/joplin-android --json tagName,assets --jq '.tagName, (.assets[].name)'
+          gh release download -R laurent22/joplin-android --pattern '*.apk' --dir dl
+          ls -la dl
+          cp "$(ls dl/*.apk | grep -v -E '32|arm' | head -1)" joplin.apk
+      - name: Install Playwright
+        run: npm install --no-save --silent playwright
+      - name: Run Android scenarios
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OUT_DIR: ${{ github.workspace }}/out-android
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash e2e/android.sh
+      - name: Show plugin log lines
+        if: always()
+        run: |
+          grep -E 'Plugin io.github|\[CS' out-android/joplin-mobile-log.txt | tail -300 || true
+          grep -E 'CONSOLE|\[CS' out-android/logcat.txt | tail -100 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-android
+          path: out-android
