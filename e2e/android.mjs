@@ -131,14 +131,24 @@ async function editorFrame(timeout = 15000) {
 async function panes() {
   return J(async () => joplin.settings.globalValue('noteVisiblePanes')).catch((e) => `err ${e.message}`);
 }
+async function editorUrls() {
+  try {
+    const list = await (await fetch('http://127.0.0.1:9333/json/list')).json();
+    return list.map((t) => t.url.split('/').pop().split('?')[0]);
+  } catch (e) {
+    return [`err ${e.message}`];
+  }
+}
+async function isEditing() {
+  return (await editorUrls()).some((u) => /Editor\.html$/.test(u));
+}
 async function setEditing(on) {
-  const p = await panes();
-  const editing = Array.isArray(p) ? p.includes('editor') : !!(await editorFrame(1500));
-  if (editing !== on) {
+  for (let k = 0; k < 3; k++) {
+    if ((await isEditing()) === on) break;
     await exec('toggleVisiblePanes');
     await sleep(2500);
   }
-  log('mode', `wanted ${on ? 'edit' : 'view'}; panes before ${JSON.stringify(p)} after ${JSON.stringify(await panes())}`);
+  log('mode', `wanted ${on ? 'edit' : 'view'}; webviews ${JSON.stringify(await editorUrls())}; panes ${JSON.stringify(await panes())}`);
 }
 
 async function cmTick(label) {

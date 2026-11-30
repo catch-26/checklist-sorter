@@ -83,6 +83,7 @@ async function newNote(name) {
   const id = await J(async ({ name, body, folder }) => (await joplin.data.post(['notes'], null, { title: `e2e ${name}`, body, parent_id: folder })).id, { name, body: fixtureBody(12), folder });
   await J(async (id) => joplin.commands.execute('openNote', id), id);
   await sleep(2500);
+  await ensureBothPanes();
   log(name, `note ${id.slice(0, 6)} opened: ${summary(await getBody(id))}`);
   return id;
 }
@@ -103,15 +104,32 @@ async function richFrame() {
   return null;
 }
 
+async function viewerHasCheckboxes() {
+  for (const fr of mainPage.frames()) {
+    try { if (await fr.evaluate(() => !!document.querySelector('li input[type=checkbox]'))) return true; } catch {}
+  }
+  return false;
+}
+async function ensureBothPanes() {
+  for (let k = 0; k < 4; k++) {
+    const ed = await mainPage.locator('.cm-editor').first().isVisible().catch(() => false);
+    const rich = !!(await richFrame());
+    const vw = await viewerHasCheckboxes();
+    log('layout', `editor=${ed} rich=${rich} viewer=${vw}`);
+    if ((ed || rich) && vw) return;
+    await J(async () => joplin.commands.execute('toggleVisiblePanes'));
+    await sleep(1500);
+  }
+}
+
 async function viewerTick(label, depth = 0) {
   let f = null;
   for (const fr of mainPage.frames()) {
     try { if (await fr.evaluate((label) => [...document.querySelectorAll('li')].some((l) => l.textContent.includes(label) && l.querySelector('input[type=checkbox]')), label)) { f = fr; break; } } catch {}
   }
   if (!f && depth < 2) {
-    log('diag', `no frame shows a checkbox for ${label}; frames: ${mainPage.frames().map((x) => x.url().split('/').slice(-2).join('/').slice(0, 60)).join(' | ')}; toggling visible panes`);
-    await J(async () => joplin.commands.execute('toggleVisiblePanes'));
-    await sleep(2000);
+    log('diag', `no frame shows a checkbox for ${label}`);
+    await ensureBothPanes();
     return viewerTick(label, depth + 1);
   }
   if (!f) throw new Error('no viewer frame with checkboxes');
