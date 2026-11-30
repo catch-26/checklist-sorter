@@ -202,6 +202,8 @@ async function switchEditorType(target) {
 }
 
 async function scenario(name, fn) {
+  sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+  await sleep(1000);
   log(name, '=== start');
   try {
     await fn();
@@ -314,12 +316,13 @@ await scenario('A7-edit-then-background', async () => {
   const before = await getBody(id);
   let t = Date.now();
   await sleep(25000);
-  const bodyBg = await getBody(id).catch(() => null);
-  log('A7', `after 25s in background: ${bodyBg ? summary(bodyBg) : 'plugin frame unreachable'}`);
   sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+  await sleep(1000);
+  const bodyBg = await getBody(id).catch(() => null);
+  log('A7', `right after returning: ${bodyBg ? summary(bodyBg) : 'plugin frame unreachable'}`);
   log('A7', 'brought app back to foreground');
   const r = await measure(() => getBody(id), before, t, 40000);
-  record({ scenario: 'A7-edit-background', ...r, note: `in background 25s: ${bodyBg ? (isSorted(bodyBg) ? 'sorted' : 'unsorted') : 'n/a'}` });
+  record({ scenario: 'A7-edit-background', ...r, note: `on return: ${bodyBg ? summary(bodyBg) : 'n/a'}` });
 });
 
 await scenario('A8-rapid-ticks', async () => {
