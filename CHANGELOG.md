@@ -1,3 +1,7 @@
+# v26.12.1 (2026-12-08)
+
+- A tick is sorted right away, even shortly after typing. Before, it waited for the editing delay.
+
 # v26.12.0 (2026-12-01)
 
 - A tick in a note you left and came back to is sorted again. Before, the first tick after returning could stay unsorted.
