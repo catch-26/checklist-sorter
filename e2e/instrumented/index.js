@@ -301,9 +301,9 @@
           })(p, h)
         ) {
           CSLOG("classify", { id: sid(a), kind: "checkbox", reformatted: f(p) !== f(h), pendingEdit: s.has(a), timer: i.has(a) });
-          if (s.has(a)) return void CSLOG("tick-ignored-pending-edit", { id: sid(a) });
           !(function (t) {
-            (d(t),
+            (s.delete(t),
+              d(t),
               CSLOG("schedule", { id: sid(t), kind: "checkbox", delay: r }),
               r <= 0
                 ? c(t, "checkbox")
